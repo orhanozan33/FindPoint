@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Check Current Language</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .info-box {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin: 10px 0;
+        }
+        .label {
+            font-weight: bold;
+            color: #333;
+        }
+        .value {
+            color: #666;
+            margin-left: 10px;
+        }
+        .language-code {
+            background: #e3f2fd;
+            padding: 5px 10px;
+            border-radius: 4px;
+            display: inline-block;
+            margin-left: 10px;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔍 Mevcut Kullanıcı Dili</h1>
+    <div id="languageInfo"></div>
+    
+    <script>
+        // localStorage'dan dil bilgisini al
+        const localStorageLang = localStorage.getItem('userLanguage');
+        
+        // Kullanıcı bilgisini al
+        const userStr = localStorage.getItem('user');
+        let userLang = null;
+        if (userStr) {
+            try {
+                const user = JSON.parse(userStr);
+                userLang = user.language;
+            } catch (e) {
+                console.error('User parse error:', e);
+            }
+        }
+        
+        // Token kontrolü
+        const token = localStorage.getItem('userToken');
+        let backendLang = null;
+        
+        // Backend'den kullanıcı bilgisini al
+        if (token) {
+            fetch('http://localhost:3000/api/auth/me', {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            })
+            .then(response => response.json())
+            .then(data => {
+                backendLang = data.language;
+                displayInfo();
+            })
+            .catch(error => {
+                console.error('Backend error:', error);
+                displayInfo();
+            });
+        } else {
+            displayInfo();
+        }
+        
+        function displayInfo() {
+            const infoDiv = document.getElementById('languageInfo');
+            
+            const langMap = {
+                'en': 'English (İngilizce)',
+                'tr': 'Türkçe',
+                'fr': 'Français (Fransızca)',
+                'es': 'Español (İspanyolca)'
+            };
+            
+            let html = '';
+            
+            // localStorage dili
+            html += '<div class="info-box">';
+            html += '<div class="label">📦 localStorage (userLanguage):</div>';
+            html += `<div class="value">${localStorageLang || 'Ayarlanmamış'}</div>`;
+            if (localStorageLang) {
+                html += `<span class="language-code">${langMap[localStorageLang] || localStorageLang}</span>`;
+            }
+            html += '</div>';
+            
+            // localStorage user objesi dili
+            html += '<div class="info-box">';
+            html += '<div class="label">👤 localStorage (user.language):</div>';
+            html += `<div class="value">${userLang || 'Ayarlanmamış'}</div>`;
+            if (userLang) {
+                html += `<span class="language-code">${langMap[userLang] || userLang}</span>`;
+            }
+            html += '</div>';
+            
+            // Backend dili
+            if (token) {
+                html += '<div class="info-box">';
+                html += '<div class="label">🌐 Backend (Veritabanı):</div>';
+                if (backendLang !== null) {
+                    html += `<div class="value">${backendLang || 'Ayarlanmamış'}</div>`;
+                    if (backendLang) {
+                        html += `<span class="language-code">${langMap[backendLang] || backendLang}</span>`;
+                    }
+                } else {
+                    html += '<div class="value">Yükleniyor...</div>';
+                }
+                html += '</div>';
+            } else {
+                html += '<div class="info-box">';
+                html += '<div class="label">🌐 Backend (Veritabanı):</div>';
+                html += '<div class="value">Giriş yapılmamış (Token yok)</div>';
+                html += '</div>';
+            }
+            
+            // Aktif dil (öncelik sırasına göre)
+            const activeLang = backendLang || userLang || localStorageLang || 'en';
+            html += '<div class="info-box" style="background: #e8f5e9; border-left: 4px solid #4caf50;">';
+            html += '<div class="label">✅ Aktif Dil (Kullanılan):</div>';
+            html += `<div class="value" style="font-size: 18px; font-weight: bold;">${activeLang}</div>`;
+            html += `<span class="language-code" style="background: #4caf50; color: white;">${langMap[activeLang] || activeLang}</span>`;
+            html += '</div>';
+            
+            infoDiv.innerHTML = html;
+        }
+    </script>
+</body>
+</html>
+

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Set Language to English</title>
+</head>
+<body>
+    <h1>Setting Language to English...</h1>
+    <script>
+        // Dil ayarını güncelle
+        localStorage.setItem('userLanguage', 'en');
+        
+        // Eğer giriş yapmışsanız backend'de de güncelle
+        const token = localStorage.getItem('userToken');
+        if (token) {
+            fetch('http://localhost:3000/api/auth/profile', {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ language: 'en' })
+            })
+            .then(response => response.json())
+            .then(data => {
+                console.log('✅ Backend güncellendi:', data);
+                if (data.language) {
+                    localStorage.setItem('user', JSON.stringify(data));
+                }
+                // Ana sayfaya yönlendir
+                window.location.href = '/';
+            })
+            .catch(error => {
+                console.error('Backend güncelleme hatası:', error);
+                // Ana sayfaya yönlendir
+                window.location.href = '/';
+            });
+        } else {
+            // Ana sayfaya yönlendir
+            window.location.href = '/';
+        }
+    </script>
+</body>
+</html>
+

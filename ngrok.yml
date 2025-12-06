@@ -1,0 +1,17 @@
+version: 3
+
+agent:
+  authtoken: 35WkOuSUdTQKZXl6CBj5zeNYKJC_7z7HDwSVedi1XjJsmDNSk
+
+tunnels:
+  frontend:
+    proto: http
+    addr: 5173
+    inspect: false
+  backend:
+    proto: http
+    addr: 3000
+    inspect: false
+
+
+

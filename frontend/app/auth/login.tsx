@@ -23,6 +23,8 @@ export default function LoginScreen() {
   const router = useRouter();
 
   const handleLogin = async () => {
+    console.log('handleLogin called with:', email, password ? '***' : 'empty');
+    
     if (!email || !password) {
       Alert.alert('Hata', 'Lütfen tüm alanları doldurun');
       return;
@@ -30,9 +32,12 @@ export default function LoginScreen() {
 
     setLoading(true);
     try {
+      console.log('Calling login function...');
       await login(email, password);
+      console.log('Login successful!');
       // Navigation will be handled by index.tsx when user state updates
     } catch (error: any) {
+      console.error('Login error:', error);
       Alert.alert('Giriş Hatası', error.message);
     } finally {
       setLoading(false);

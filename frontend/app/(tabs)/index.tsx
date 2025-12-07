@@ -129,6 +129,14 @@ export default function HomeScreen() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.headerTitle}>İlanlar</Text>
+        {!useAuth().user && (
+          <TouchableOpacity 
+            style={styles.loginButton}
+            onPress={() => router.push('/auth/login')}
+          >
+            <Text style={styles.loginButtonText}>Giriş Yap</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       <ScrollView

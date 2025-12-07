@@ -125,11 +125,13 @@ export default function HomeScreen() {
     </TouchableOpacity>
   );
 
+  const { user } = useAuth();
+
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.headerTitle}>İlanlar</Text>
-        {!useAuth().user && (
+        {!user && (
           <TouchableOpacity 
             style={styles.loginButton}
             onPress={() => router.push('/auth/login')}

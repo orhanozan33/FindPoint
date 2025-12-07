@@ -231,10 +231,9 @@ metadata:
 
 test_plan:
   current_focus:
-    - "Backend authentication endpoints"
-    - "Backend listings endpoints"
     - "Frontend login/register flow"
     - "Navigation after successful login"
+    - "AuthContext state update after login"
   stuck_tasks:
     - "Frontend login navigation not working"
     - "AuthContext state update after login"

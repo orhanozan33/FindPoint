@@ -26,14 +26,17 @@ export default function ProfileScreen() {
   const { user, logout } = useAuth();
   const router = useRouter();
   const [myListings, setMyListings] = useState<Listing[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    fetchMyListings();
-  }, []);
+    if (user) {
+      fetchMyListings();
+    }
+  }, [user]);
 
   const fetchMyListings = async () => {
     try {
+      setLoading(true);
       const response = await api.get('/api/listings/user/my-listings');
       setMyListings(response.data);
     } catch (error) {
@@ -51,12 +54,43 @@ export default function ProfileScreen() {
         style: 'destructive',
         onPress: async () => {
           await logout();
-          router.replace('/auth/login');
         },
       },
     ]);
   };
 
+  // Guest user view
+  if (!user) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.guestContainer}>
+          <View style={styles.guestIcon}>
+            <Ionicons name="person-circle-outline" size={80} color="#9CA3AF" />
+          </View>
+          <Text style={styles.guestTitle}>Hesabınıza Giriş Yapın</Text>
+          <Text style={styles.guestSubtitle}>
+            İlan oluşturmak, favorilerinizi kaydetmek ve mesajlaşmak için giriş yapın
+          </Text>
+          
+          <TouchableOpacity
+            style={styles.loginButton}
+            onPress={() => router.push('/auth/login')}
+          >
+            <Text style={styles.loginButtonText}>Giriş Yap</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity
+            style={styles.registerButton}
+            onPress={() => router.push('/auth/register')}
+          >
+            <Text style={styles.registerButtonText}>Hesap Oluştur</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // Logged in user view
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView>
@@ -66,9 +100,9 @@ export default function ProfileScreen() {
               <Ionicons name="person" size={40} color="#3B82F6" />
             </View>
           </View>
-          <Text style={styles.userName}>{user?.displayName}</Text>
-          <Text style={styles.userEmail}>{user?.email}</Text>
-          {user?.phone && <Text style={styles.userPhone}>{user.phone}</Text>}
+          <Text style={styles.userName}>{user.displayName}</Text>
+          <Text style={styles.userEmail}>{user.email}</Text>
+          {user.phone && <Text style={styles.userPhone}>{user.phone}</Text>}
         </View>
 
         <View style={styles.section}>
@@ -79,6 +113,12 @@ export default function ProfileScreen() {
             <View style={styles.emptyContainer}>
               <Ionicons name="folder-open-outline" size={48} color="#D1D5DB" />
               <Text style={styles.emptyText}>Henüz ilanınız yok</Text>
+              <TouchableOpacity
+                style={styles.createListingButton}
+                onPress={() => router.push('/(tabs)/create')}
+              >
+                <Text style={styles.createListingButtonText}>İlan Oluştur</Text>
+              </TouchableOpacity>
             </View>
           ) : (
             myListings.map((listing) => (
@@ -114,6 +154,12 @@ export default function ProfileScreen() {
 
         <View style={styles.section}>
           <TouchableOpacity style={styles.menuItem}>
+            <Ionicons name="heart-outline" size={24} color="#6B7280" />
+            <Text style={styles.menuItemText}>Favorilerim</Text>
+            <Ionicons name="chevron-forward" size={20} color="#D1D5DB" />
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.menuItem}>
             <Ionicons name="settings-outline" size={24} color="#6B7280" />
             <Text style={styles.menuItemText}>Ayarlar</Text>
             <Ionicons name="chevron-forward" size={20} color="#D1D5DB" />
@@ -139,6 +185,54 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F9FAFB',
+  },
+  guestContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  guestIcon: {
+    marginBottom: 24,
+  },
+  guestTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#1F2937',
+    marginBottom: 8,
+  },
+  guestSubtitle: {
+    fontSize: 14,
+    color: '#6B7280',
+    textAlign: 'center',
+    marginBottom: 32,
+  },
+  loginButton: {
+    width: '100%',
+    backgroundColor: '#3B82F6',
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  loginButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  registerButton: {
+    width: '100%',
+    backgroundColor: '#fff',
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#3B82F6',
+  },
+  registerButtonText: {
+    color: '#3B82F6',
+    fontSize: 16,
+    fontWeight: '600',
   },
   header: {
     backgroundColor: '#fff',
@@ -192,6 +286,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#9CA3AF',
     marginTop: 8,
+    marginBottom: 16,
+  },
+  createListingButton: {
+    backgroundColor: '#3B82F6',
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 8,
+  },
+  createListingButtonText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
   },
   listingItem: {
     paddingVertical: 12,

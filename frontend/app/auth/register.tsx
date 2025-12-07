@@ -38,7 +38,7 @@ export default function RegisterScreen() {
     setLoading(true);
     try {
       await register(email, password, displayName, phone || undefined);
-      router.replace('/(tabs)');
+      // Navigation will be handled by index.tsx when user state updates
     } catch (error: any) {
       Alert.alert('Kayıt Hatası', error.message);
     } finally {

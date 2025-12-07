@@ -31,7 +31,7 @@ export default function LoginScreen() {
     setLoading(true);
     try {
       await login(email, password);
-      router.replace('/(tabs)');
+      // Navigation will be handled by index.tsx when user state updates
     } catch (error: any) {
       Alert.alert('Giriş Hatası', error.message);
     } finally {

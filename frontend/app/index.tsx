@@ -5,25 +5,18 @@ import { useAuth } from '../contexts/AuthContext';
 
 export default function Index() {
   const router = useRouter();
-  const { user, loading } = useAuth();
+  const { loading } = useAuth();
   const [hasNavigated, setHasNavigated] = useState(false);
 
   useEffect(() => {
     if (!loading && !hasNavigated) {
-      console.log('Index: Navigating based on user:', user ? 'logged in' : 'not logged in');
-      if (user) {
-        setHasNavigated(true);
-        setTimeout(() => {
-          router.replace('/(tabs)');
-        }, 100);
-      } else {
-        setHasNavigated(true);
-        setTimeout(() => {
-          router.replace('/auth/login');
-        }, 100);
-      }
+      console.log('Index: Redirecting to home (guest mode enabled)');
+      setHasNavigated(true);
+      setTimeout(() => {
+        router.replace('/(tabs)');
+      }, 100);
     }
-  }, [loading, user, hasNavigated]);
+  }, [loading, hasNavigated]);
 
   return (
     <View style={styles.container}>

@@ -40,4 +40,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#fff',
   },
+  text: {
+    marginTop: 16,
+    fontSize: 16,
+    color: '#6B7280',
+  },
 });

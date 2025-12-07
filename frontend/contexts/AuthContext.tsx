@@ -48,19 +48,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = async (email: string, password: string) => {
     try {
+      console.log('AuthContext: Starting login for', email);
       const response = await api.post('/api/auth/login', {
         email,
         password,
       });
 
+      console.log('AuthContext: Login response received', response.status);
       const { token: newToken, ...userData } = response.data;
       
+      console.log('AuthContext: Storing token and user data');
       await AsyncStorage.setItem('token', newToken);
       await AsyncStorage.setItem('user', JSON.stringify(userData));
       
+      console.log('AuthContext: Updating state');
       setToken(newToken);
       setUser(userData);
+      console.log('AuthContext: Login complete, user:', userData.email);
     } catch (error: any) {
+      console.error('AuthContext: Login error:', error.response?.status, error.response?.data);
       throw new Error(error.response?.data?.detail || 'Login failed');
     }
   };

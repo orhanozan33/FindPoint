@@ -1,38 +1,36 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, status
+from fastapi import FastAPI, HTTPException, Depends, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
-from pathlib import Path
-from pydantic import BaseModel, Field, EmailStr
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, EmailStr, Field
 from typing import List, Optional
-import uuid
 from datetime import datetime, timedelta
-import bcrypt
 import jwt
-from bson import ObjectId
+import bcrypt
+import os
+from dotenv import load_dotenv
+import asyncpg
+from database import init_database, get_pool, SCHEMA, close_pool
+import uvicorn
 
-ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+load_dotenv()
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+app = FastAPI(title="FindPoint API")
+
+# CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # JWT Configuration
-JWT_SECRET = os.environ.get('JWT_SECRET', 'your-super-secret-key-change-in-production')
+JWT_SECRET = os.getenv('JWT_SECRET', 'your-super-secret-key')
 JWT_ALGORITHM = 'HS256'
 JWT_EXPIRATION_DAYS = 30
 
-# Security
 security = HTTPBearer()
-
-# Create the main app
-app = FastAPI()
-api_router = APIRouter(prefix="/api")
 
 # ==================== MODELS ====================
 
@@ -46,14 +44,6 @@ class UserLogin(BaseModel):
     email: EmailStr
     password: str
 
-class User(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    email: EmailStr
-    displayName: str
-    phone: Optional[str] = None
-    photoURL: Optional[str] = None
-    createdAt: datetime = Field(default_factory=datetime.utcnow)
-
 class UserResponse(BaseModel):
     id: str
     email: str
@@ -61,29 +51,6 @@ class UserResponse(BaseModel):
     phone: Optional[str] = None
     photoURL: Optional[str] = None
     token: str
-
-class ListingDetails(BaseModel):
-    ram: Optional[str] = None
-    fuel: Optional[str] = None
-    year: Optional[int] = None
-    brand: Optional[str] = None
-    color: Optional[str] = None
-    model: Optional[str] = None
-    laundry: Optional[str] = None
-    parking: Optional[str] = None
-    storage: Optional[str] = None
-    bedrooms: Optional[str] = None
-    bathrooms: Optional[str] = None
-    condition: Optional[str] = None
-    furnished: Optional[str] = None
-    utilities: Optional[str] = None
-    screenSize: Optional[str] = None
-    petFriendly: Optional[str] = None
-    transmission: Optional[str] = None
-    beyazEsyaBrand: Optional[str] = None
-    beyazEsyaModel: Optional[str] = None
-    electronicsBrand: Optional[str] = None
-    electronicsModel: Optional[str] = None
 
 class ListingCreate(BaseModel):
     category: str
@@ -100,57 +67,35 @@ class ListingCreate(BaseModel):
     province: str
     postalCode: Optional[str] = None
     subcategory: Optional[str] = None
-    image: str  # base64
-    images: List[str] = []  # base64 list
-    videos: List[str] = []
-    year: Optional[int] = None
-    showPhone: bool = True
-    details: Optional[ListingDetails] = None
-
-class Listing(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    userId: str
-    category: str
-    category_slug: str
-    categoryName: str
-    categoryIcon: str
-    categoryColor: str
-    title: str
-    description: str
-    price: float
-    position: List[float]
-    latitude: float
-    longitude: float
-    address: str
-    city: str
-    province: str
-    postalCode: Optional[str] = None
-    subcategory: Optional[str] = None
     image: str
     images: List[str] = []
     videos: List[str] = []
-    status: str = "active"
-    reserved_until: Optional[datetime] = None
-    reserved_by: Optional[str] = None
-    views: int = 0
-    listingType: Optional[str] = None
-    propertyType: Optional[str] = None
-    bedrooms: Optional[int] = None
-    bathrooms: Optional[int] = None
-    sqft: Optional[int] = None
-    mileage: Optional[int] = None
     year: Optional[int] = None
     showPhone: bool = True
-    userPhone: Optional[str] = None
-    userDisplayName: Optional[str] = None
-    userPhotoURL: Optional[str] = None
     details: Optional[dict] = None
-    business_id: Optional[str] = None
-    business_name: Optional[str] = None
-    business_type: Optional[str] = None
-    createdAt: datetime = Field(default_factory=datetime.utcnow)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updatedAt: datetime = Field(default_factory=datetime.utcnow)
+
+class ListingResponse(BaseModel):
+    id: str
+    userId: str
+    category_id: Optional[int] = None
+    title: str
+    description: Optional[str]
+    price: float
+    image: str
+    images: List[str]
+    videos: List[str]
+    city: str
+    province: str
+    categoryName: str
+    categoryIcon: str
+    categoryColor: str
+    status: str
+    views: int
+    clicks: int
+    createdAt: datetime
+    userDisplayName: Optional[str]
+    userPhone: Optional[str]
+    showPhone: bool
 
 # ==================== AUTH HELPERS ====================
 
@@ -176,217 +121,295 @@ def decode_token(token: str) -> str:
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
 
-async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> dict:
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     token = credentials.credentials
     user_id = decode_token(token)
-    user = await db.users.find_one({"id": user_id})
-    if not user:
-        raise HTTPException(status_code=401, detail="User not found")
-    return user
+    
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        user = await conn.fetchrow(f'SELECT * FROM {SCHEMA}.users WHERE id = $1', user_id)
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        return dict(user)
+
+# ==================== STARTUP/SHUTDOWN ====================
+
+@app.on_event("startup")
+async def startup():
+    print("🚀 Starting FindPoint API...")
+    await init_database()
+    print("✅ Server ready")
+
+@app.on_event("shutdown")
+async def shutdown():
+    await close_pool()
+    print("👋 Server shutdown")
 
 # ==================== AUTH ROUTES ====================
 
-@api_router.post("/auth/register", response_model=UserResponse)
+@app.post("/api/auth/register")
 async def register(user_data: UserCreate):
-    # Check if user exists
-    existing_user = await db.users.find_one({"email": user_data.email})
-    if existing_user:
-        raise HTTPException(status_code=400, detail="Email already registered")
-    
-    # Create user
-    user = User(
-        email=user_data.email,
-        displayName=user_data.displayName,
-        phone=user_data.phone
-    )
-    
-    user_dict = user.dict()
-    user_dict['password'] = hash_password(user_data.password)
-    
-    await db.users.insert_one(user_dict)
-    
-    token = create_token(user.id)
-    
-    return UserResponse(
-        id=user.id,
-        email=user.email,
-        displayName=user.displayName,
-        phone=user.phone,
-        photoURL=user.photoURL,
-        token=token
-    )
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        # Check if user exists
+        existing = await conn.fetchval(f'SELECT id FROM {SCHEMA}.users WHERE email = $1', user_data.email)
+        if existing:
+            raise HTTPException(status_code=400, detail="Email already registered")
+        
+        # Create user
+        password_hash = hash_password(user_data.password)
+        user_id = await conn.fetchval(f'''
+            INSERT INTO {SCHEMA}.users (email, password_hash, display_name, phone)
+            VALUES ($1, $2, $3, $4)
+            RETURNING id
+        ''', user_data.email, password_hash, user_data.displayName, user_data.phone)
+        
+        token = create_token(str(user_id))
+        
+        return {
+            "id": str(user_id),
+            "email": user_data.email,
+            "displayName": user_data.displayName,
+            "phone": user_data.phone,
+            "photoURL": None,
+            "token": token
+        }
 
-@api_router.post("/auth/login", response_model=UserResponse)
+@app.post("/api/auth/login")
 async def login(user_data: UserLogin):
-    user = await db.users.find_one({"email": user_data.email})
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-    
-    if not verify_password(user_data.password, user['password']):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-    
-    token = create_token(user['id'])
-    
-    return UserResponse(
-        id=user['id'],
-        email=user['email'],
-        displayName=user['displayName'],
-        phone=user.get('phone'),
-        photoURL=user.get('photoURL'),
-        token=token
-    )
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        user = await conn.fetchrow(f'SELECT * FROM {SCHEMA}.users WHERE email = $1', user_data.email)
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        
+        if not verify_password(user_data.password, user['password_hash']):
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        
+        token = create_token(str(user['id']))
+        
+        return {
+            "id": str(user['id']),
+            "email": user['email'],
+            "displayName": user['display_name'],
+            "phone": user.get('phone'),
+            "photoURL": user.get('photo_url'),
+            "token": token
+        }
 
-@api_router.get("/auth/me", response_model=User)
+@app.get("/api/auth/me")
 async def get_me(current_user: dict = Depends(get_current_user)):
-    return User(
-        id=current_user['id'],
-        email=current_user['email'],
-        displayName=current_user['displayName'],
-        phone=current_user.get('phone'),
-        photoURL=current_user.get('photoURL'),
-        createdAt=current_user.get('createdAt', datetime.utcnow())
-    )
+    return {
+        "id": str(current_user['id']),
+        "email": current_user['email'],
+        "displayName": current_user['display_name'],
+        "phone": current_user.get('phone'),
+        "photoURL": current_user.get('photo_url'),
+    }
 
-# ==================== LISTINGS ROUTES ====================
+# ==================== CATEGORIES ====================
 
-@api_router.get("/listings", response_model=List[Listing])
+@app.get("/api/categories")
+async def get_categories():
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        categories = await conn.fetch(f'SELECT * FROM {SCHEMA}.categories ORDER BY sort_order')
+        return [
+            {
+                "id": cat['id'],
+                "name": cat['name'],
+                "slug": cat['slug'],
+                "icon": cat['icon'],
+                "color": cat['color']
+            }
+            for cat in categories
+        ]
+
+# ==================== LISTINGS ====================
+
+@app.get("/api/listings")
 async def get_listings(
     category: Optional[str] = None,
     city: Optional[str] = None,
     search: Optional[str] = None,
     limit: int = 100
 ):
-    query = {"status": "active"}
-    
-    if category:
-        query["category_slug"] = category
-    if city:
-        query["city"] = {"$regex": city, "$options": "i"}
-    if search:
-        query["$or"] = [
-            {"title": {"$regex": search, "$options": "i"}},
-            {"description": {"$regex": search, "$options": "i"}}
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        query = f'''
+            SELECT l.*, c.name as category_name, c.icon as category_icon, c.color as category_color,
+                   u.display_name as user_display_name, u.phone as user_phone
+            FROM {SCHEMA}.listings l
+            LEFT JOIN {SCHEMA}.categories c ON l.category_id = c.id
+            LEFT JOIN {SCHEMA}.users u ON l.user_id = u.id
+            WHERE l.status = 'active'
+        '''
+        params = []
+        
+        if category:
+            params.append(category)
+            query += f' AND c.slug = ${len(params)}'
+        
+        if city:
+            params.append(f'%{city}%')
+            query += f' AND l.city ILIKE ${len(params)}'
+        
+        if search:
+            params.append(f'%{search}%')
+            query += f' AND (l.title ILIKE ${len(params)} OR l.description ILIKE ${len(params)})'
+        
+        query += f' ORDER BY l.created_at DESC LIMIT {limit}'
+        
+        listings = await conn.fetch(query, *params)
+        
+        return [
+            {
+                "id": str(listing['id']),
+                "userId": str(listing['user_id']),
+                "category_id": listing['category_id'],
+                "category_slug": category or 'all',
+                "categoryName": listing.get('category_name', ''),
+                "categoryIcon": listing.get('category_icon', ''),
+                "categoryColor": listing.get('category_color', ''),
+                "title": listing['title'],
+                "description": listing['description'],
+                "price": float(listing['price']),
+                "latitude": float(listing['latitude']) if listing['latitude'] else None,
+                "longitude": float(listing['longitude']) if listing['longitude'] else None,
+                "address": listing['address'],
+                "city": listing['city'],
+                "province": listing['province'],
+                "postalCode": listing['postal_code'],
+                "image": listing['image'],
+                "images": listing['images'],
+                "videos": listing['videos'],
+                "status": listing['status'],
+                "views": listing['views'],
+                "clicks": listing.get('clicks', 0),
+                "createdAt": listing['created_at'].isoformat(),
+                "created_at": listing['created_at'].isoformat(),
+                "updatedAt": listing['updated_at'].isoformat(),
+                "userDisplayName": listing.get('user_display_name'),
+                "userPhone": listing.get('user_phone'),
+                "showPhone": listing.get('show_phone', True),
+                "year": listing.get('year'),
+                "subcategory": listing.get('subcategory'),
+            }
+            for listing in listings
         ]
-    
-    listings = await db.listings.find(query).sort("createdAt", -1).limit(limit).to_list(limit)
-    return [Listing(**listing) for listing in listings]
 
-@api_router.get("/listings/{listing_id}", response_model=Listing)
+@app.get("/api/listings/{listing_id}")
 async def get_listing(listing_id: str):
-    listing = await db.listings.find_one({"id": listing_id})
-    if not listing:
-        raise HTTPException(status_code=404, detail="Listing not found")
-    
-    # Increment views
-    await db.listings.update_one(
-        {"id": listing_id},
-        {"$inc": {"views": 1}}
-    )
-    listing['views'] = listing.get('views', 0) + 1
-    
-    return Listing(**listing)
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        # Increment views
+        await conn.execute(f'UPDATE {SCHEMA}.listings SET views = views + 1 WHERE id = $1', listing_id)
+        
+        listing = await conn.fetchrow(f'''
+            SELECT l.*, c.name as category_name, c.icon as category_icon, c.color as category_color,
+                   u.display_name as user_display_name, u.phone as user_phone, ld.details
+            FROM {SCHEMA}.listings l
+            LEFT JOIN {SCHEMA}.categories c ON l.category_id = c.id
+            LEFT JOIN {SCHEMA}.users u ON l.user_id = u.id
+            LEFT JOIN {SCHEMA}.listing_details ld ON l.id = ld.listing_id
+            WHERE l.id = $1
+        ''', listing_id)
+        
+        if not listing:
+            raise HTTPException(status_code=404, detail="Listing not found")
+        
+        return {
+            "id": str(listing['id']),
+            "userId": str(listing['user_id']),
+            "category_id": listing['category_id'],
+            "categoryName": listing.get('category_name', ''),
+            "categoryIcon": listing.get('category_icon', ''),
+            "categoryColor": listing.get('category_color', ''),
+            "title": listing['title'],
+            "description": listing['description'],
+            "price": float(listing['price']),
+            "latitude": float(listing['latitude']) if listing['latitude'] else None,
+            "longitude": float(listing['longitude']) if listing['longitude'] else None,
+            "address": listing['address'],
+            "city": listing['city'],
+            "province": listing['province'],
+            "postalCode": listing['postal_code'],
+            "image": listing['image'],
+            "images": listing['images'],
+            "videos": listing['videos'],
+            "status": listing['status'],
+            "views": listing['views'],
+            "clicks": listing.get('clicks', 0),
+            "createdAt": listing['created_at'].isoformat(),
+            "updatedAt": listing['updated_at'].isoformat(),
+            "userDisplayName": listing.get('user_display_name'),
+            "userPhone": listing.get('user_phone'),
+            "showPhone": listing.get('show_phone', True),
+            "year": listing.get('year'),
+            "subcategory": listing.get('subcategory'),
+            "details": listing.get('details', {}),
+        }
 
-@api_router.post("/listings", response_model=Listing)
+@app.post("/api/listings")
 async def create_listing(listing_data: ListingCreate, current_user: dict = Depends(get_current_user)):
-    listing = Listing(
-        userId=current_user['id'],
-        category=listing_data.category,
-        category_slug=listing_data.category.lower(),
-        categoryName=listing_data.categoryName,
-        categoryIcon=listing_data.categoryIcon,
-        categoryColor=listing_data.categoryColor,
-        title=listing_data.title,
-        description=listing_data.description,
-        price=listing_data.price,
-        position=[listing_data.latitude, listing_data.longitude],
-        latitude=listing_data.latitude,
-        longitude=listing_data.longitude,
-        address=listing_data.address,
-        city=listing_data.city,
-        province=listing_data.province,
-        postalCode=listing_data.postalCode,
-        subcategory=listing_data.subcategory,
-        image=listing_data.image,
-        images=listing_data.images if listing_data.images else [listing_data.image],
-        videos=listing_data.videos,
-        year=listing_data.year,
-        showPhone=listing_data.showPhone,
-        userPhone=current_user.get('phone'),
-        userDisplayName=current_user.get('displayName'),
-        userPhotoURL=current_user.get('photoURL'),
-        details=listing_data.details.dict() if listing_data.details else None
-    )
-    
-    await db.listings.insert_one(listing.dict())
-    return listing
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        # Get category_id from slug
+        category_slug = listing_data.category.lower()
+        category = await conn.fetchrow(f'SELECT id FROM {SCHEMA}.categories WHERE slug = $1', category_slug)
+        
+        if not category:
+            raise HTTPException(status_code=404, detail="Category not found")
+        
+        # Insert listing
+        listing_id = await conn.fetchval(f'''
+            INSERT INTO {SCHEMA}.listings (
+                user_id, category_id, title, description, price,
+                latitude, longitude, address, city, province, postal_code,
+                image, images, videos, year, show_phone, subcategory
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+            RETURNING id
+        ''', 
+            current_user['id'], category['id'], listing_data.title, listing_data.description, 
+            listing_data.price, listing_data.latitude, listing_data.longitude,
+            listing_data.address, listing_data.city, listing_data.province, listing_data.postalCode,
+            listing_data.image, listing_data.images, listing_data.videos,
+            listing_data.year, listing_data.showPhone, listing_data.subcategory
+        )
+        
+        # Insert details if provided
+        if listing_data.details:
+            await conn.execute(f'''
+                INSERT INTO {SCHEMA}.listing_details (listing_id, details)
+                VALUES ($1, $2)
+            ''', listing_id, listing_data.details)
+        
+        return {"id": str(listing_id), "message": "Listing created successfully"}
 
-@api_router.get("/listings/user/my-listings", response_model=List[Listing])
+@app.get("/api/listings/user/my-listings")
 async def get_my_listings(current_user: dict = Depends(get_current_user)):
-    listings = await db.listings.find({"userId": current_user['id']}).sort("createdAt", -1).to_list(100)
-    return [Listing(**listing) for listing in listings]
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        listings = await conn.fetch(f'''
+            SELECT l.*, c.name as category_name, c.icon as category_icon, c.color as category_color
+            FROM {SCHEMA}.listings l
+            LEFT JOIN {SCHEMA}.categories c ON l.category_id = c.id
+            WHERE l.user_id = $1
+            ORDER BY l.created_at DESC
+        ''', current_user['id'])
+        
+        return [
+            {
+                "id": str(listing['id']),
+                "title": listing['title'],
+                "price": float(listing['price']),
+                "status": listing['status'],
+                "views": listing['views'],
+                "categoryName": listing.get('category_name', ''),
+            }
+            for listing in listings
+        ]
 
-@api_router.put("/listings/{listing_id}", response_model=Listing)
-async def update_listing(listing_id: str, listing_data: ListingCreate, current_user: dict = Depends(get_current_user)):
-    listing = await db.listings.find_one({"id": listing_id})
-    if not listing:
-        raise HTTPException(status_code=404, detail="Listing not found")
-    
-    if listing['userId'] != current_user['id']:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    
-    update_data = listing_data.dict()
-    update_data['updatedAt'] = datetime.utcnow()
-    update_data['category_slug'] = listing_data.category.lower()
-    update_data['position'] = [listing_data.latitude, listing_data.longitude]
-    
-    await db.listings.update_one({"id": listing_id}, {"$set": update_data})
-    
-    updated_listing = await db.listings.find_one({"id": listing_id})
-    return Listing(**updated_listing)
-
-@api_router.delete("/listings/{listing_id}")
-async def delete_listing(listing_id: str, current_user: dict = Depends(get_current_user)):
-    listing = await db.listings.find_one({"id": listing_id})
-    if not listing:
-        raise HTTPException(status_code=404, detail="Listing not found")
-    
-    if listing['userId'] != current_user['id']:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    
-    await db.listings.delete_one({"id": listing_id})
-    return {"message": "Listing deleted successfully"}
-
-# ==================== CATEGORIES ====================
-
-@api_router.get("/categories")
-async def get_categories():
-    return [
-        {"slug": "araba", "name": "Araba", "icon": "🚗", "color": "#22C55E"},
-        {"slug": "elektronik", "name": "Elektronik", "icon": "📱", "color": "#8B5CF6"},
-        {"slug": "konut", "name": "Konut", "icon": "🏠", "color": "#3B82F6"},
-        {"slug": "beyaz-esya", "name": "Beyaz Eşya", "icon": "🔌", "color": "#EF4444"},
-        {"slug": "mobilya", "name": "Mobilya", "icon": "🛋️", "color": "#F59E0B"},
-        {"slug": "giyim", "name": "Giyim", "icon": "👕", "color": "#EC4899"},
-        {"slug": "diger", "name": "Diğer", "icon": "📦", "color": "#6B7280"}
-    ]
-
-# Include router
-app.include_router(api_router)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()
+if __name__ == "__main__":
+    uvicorn.run("server:app", host="0.0.0.0", port=8001, reload=True)

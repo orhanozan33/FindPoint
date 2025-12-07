@@ -1,25 +1,34 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
 import { useAuth } from '../contexts/AuthContext';
 
 export default function Index() {
   const router = useRouter();
   const { user, loading } = useAuth();
+  const [hasNavigated, setHasNavigated] = useState(false);
 
   useEffect(() => {
-    if (!loading) {
+    if (!loading && !hasNavigated) {
+      console.log('Index: Navigating based on user:', user ? 'logged in' : 'not logged in');
       if (user) {
-        router.replace('/(tabs)');
+        setHasNavigated(true);
+        setTimeout(() => {
+          router.replace('/(tabs)');
+        }, 100);
       } else {
-        router.replace('/auth/login');
+        setHasNavigated(true);
+        setTimeout(() => {
+          router.replace('/auth/login');
+        }, 100);
       }
     }
-  }, [loading, user]);
+  }, [loading, user, hasNavigated]);
 
   return (
     <View style={styles.container}>
       <ActivityIndicator size="large" color="#3B82F6" />
+      <Text style={styles.text}>Yükleniyor...</Text>
     </View>
   );
 }

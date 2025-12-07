@@ -413,3 +413,237 @@ async def get_my_listings(current_user: dict = Depends(get_current_user)):
 
 if __name__ == "__main__":
     uvicorn.run("server:app", host="0.0.0.0", port=8001, reload=True)
+
+# ==================== MESSAGES ====================
+
+class MessageCreate(BaseModel):
+    receiver_id: str
+    listing_id: str
+    message: str
+
+@app.get("/api/conversations")
+async def get_conversations(current_user: dict = Depends(get_current_user)):
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        conversations = await conn.fetch(f'''
+            WITH latest_messages AS (
+                SELECT DISTINCT ON (conversation_id)
+                    conversation_id,
+                    sender_id,
+                    receiver_id,
+                    message,
+                    created_at,
+                    read
+                FROM {SCHEMA}.messages
+                WHERE (sender_id = $1 OR receiver_id = $1)
+                    AND deleted_by IS NULL
+                ORDER BY conversation_id, created_at DESC
+            )
+            SELECT 
+                lm.*,
+                CASE 
+                    WHEN lm.sender_id = $1 THEN u2.display_name
+                    ELSE u1.display_name
+                END as other_user_name,
+                CASE 
+                    WHEN lm.sender_id = $1 THEN lm.receiver_id
+                    ELSE lm.sender_id
+                END as other_user_id,
+                l.title as listing_title,
+                l.image as listing_image
+            FROM latest_messages lm
+            LEFT JOIN {SCHEMA}.users u1 ON lm.sender_id = u1.id
+            LEFT JOIN {SCHEMA}.users u2 ON lm.receiver_id = u2.id
+            LEFT JOIN {SCHEMA}.listings l ON l.id = CAST(SPLIT_PART(lm.conversation_id, '-', 3) AS UUID)
+            ORDER BY lm.created_at DESC
+        ''', current_user['id'])
+        
+        return [dict(c) for c in conversations]
+
+@app.get("/api/messages/{conversation_id}")
+async def get_messages(conversation_id: str, current_user: dict = Depends(get_current_user)):
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        messages = await conn.fetch(f'''
+            SELECT m.*, u.display_name as sender_name
+            FROM {SCHEMA}.messages m
+            LEFT JOIN {SCHEMA}.users u ON m.sender_id = u.id
+            WHERE m.conversation_id = $1
+                AND (m.sender_id = $2 OR m.receiver_id = $2)
+                AND m.deleted_by IS NULL
+            ORDER BY m.created_at ASC
+        ''', conversation_id, current_user['id'])
+        
+        # Mark as read
+        await conn.execute(f'''
+            UPDATE {SCHEMA}.messages
+            SET read = true
+            WHERE conversation_id = $1 AND receiver_id = $2
+        ''', conversation_id, current_user['id'])
+        
+        return [dict(m) for m in messages]
+
+@app.post("/api/messages")
+async def send_message(msg: MessageCreate, current_user: dict = Depends(get_current_user)):
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        conversation_id = f"{min(current_user['id'], msg.receiver_id)}-{max(current_user['id'], msg.receiver_id)}-{msg.listing_id}"
+        
+        message_id = await conn.fetchval(f'''
+            INSERT INTO {SCHEMA}.messages (
+                conversation_id, sender_id, receiver_id, listing_id, message
+            )
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING id
+        ''', conversation_id, current_user['id'], msg.receiver_id, msg.listing_id, msg.message)
+        
+        return {"id": str(message_id), "conversation_id": conversation_id}
+
+# ==================== BUSINESS ====================
+
+@app.get("/api/business/sectors")
+async def get_business_sectors():
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        sectors = await conn.fetch(f'SELECT * FROM {SCHEMA}.business_sectors ORDER BY name')
+        return [dict(s) for s in sectors]
+
+@app.get("/api/subcategories/{category_id}")
+async def get_subcategories(category_id: int):
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        subcats = await conn.fetch(f'''
+            SELECT * FROM {SCHEMA}.subcategories
+            WHERE category_id = $1 AND is_active = true
+            ORDER BY sort_order
+        ''', category_id)
+        return [dict(s) for s in subcats]
+
+# ==================== ORDERS ====================
+
+class OrderCreate(BaseModel):
+    listing_id: str
+    order_data: dict
+    notes: Optional[str] = None
+    address: Optional[str] = None
+    phone: Optional[str] = None
+
+@app.post("/api/orders")
+async def create_order(order: OrderCreate, current_user: dict = Depends(get_current_user)):
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        # Get listing owner
+        listing = await conn.fetchrow(f'SELECT user_id, price FROM {SCHEMA}.listings WHERE id = $1', order.listing_id)
+        if not listing:
+            raise HTTPException(status_code=404, detail="Listing not found")
+        
+        order_id = await conn.fetchval(f'''
+            INSERT INTO {SCHEMA}.orders (
+                listing_id, customer_id, business_owner_id, order_data, 
+                total_amount, notes, address, phone
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            RETURNING id
+        ''', order.listing_id, current_user['id'], listing['user_id'], 
+             order.order_data, listing['price'], order.notes, order.address, order.phone)
+        
+        return {"id": str(order_id), "message": "Order created successfully"}
+
+@app.get("/api/orders/my-orders")
+async def get_my_orders(current_user: dict = Depends(get_current_user)):
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        orders = await conn.fetch(f'''
+            SELECT o.*, l.title as listing_title, l.image as listing_image,
+                   u.display_name as business_name
+            FROM {SCHEMA}.orders o
+            LEFT JOIN {SCHEMA}.listings l ON o.listing_id = l.id
+            LEFT JOIN {SCHEMA}.users u ON o.business_owner_id = u.id
+            WHERE o.customer_id = $1
+            ORDER BY o.created_at DESC
+        ''', current_user['id'])
+        return [dict(o) for o in orders]
+
+@app.get("/api/orders/business-orders")
+async def get_business_orders(current_user: dict = Depends(get_current_user)):
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        orders = await conn.fetch(f'''
+            SELECT o.*, l.title as listing_title, l.image as listing_image,
+                   u.display_name as customer_name, u.phone as customer_phone
+            FROM {SCHEMA}.orders o
+            LEFT JOIN {SCHEMA}.listings l ON o.listing_id = l.id
+            LEFT JOIN {SCHEMA}.users u ON o.customer_id = u.id
+            WHERE o.business_owner_id = $1
+            ORDER BY o.created_at DESC
+        ''', current_user['id'])
+        return [dict(o) for o in orders]
+
+# ==================== RATINGS ====================
+
+class RatingCreate(BaseModel):
+    rated_user_id: str
+    rating: int
+    comment: Optional[str] = None
+
+@app.post("/api/ratings")
+async def create_rating(rating: RatingCreate, current_user: dict = Depends(get_current_user)):
+    if rating.rating < 1 or rating.rating > 10:
+        raise HTTPException(status_code=400, detail="Rating must be between 1 and 10")
+    
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(f'''
+            INSERT INTO {SCHEMA}.user_ratings (rated_user_id, rater_user_id, rating, comment)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (rated_user_id, rater_user_id)
+            DO UPDATE SET rating = $3, comment = $4, updated_at = CURRENT_TIMESTAMP
+        ''', rating.rated_user_id, current_user['id'], rating.rating, rating.comment)
+        
+        return {"message": "Rating submitted successfully"}
+
+@app.get("/api/ratings/{user_id}")
+async def get_user_ratings(user_id: str):
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        ratings = await conn.fetch(f'''
+            SELECT r.*, u.display_name as rater_name
+            FROM {SCHEMA}.user_ratings r
+            LEFT JOIN {SCHEMA}.users u ON r.rater_user_id = u.id
+            WHERE r.rated_user_id = $1
+            ORDER BY r.created_at DESC
+        ''', user_id)
+        
+        avg_rating = await conn.fetchval(f'''
+            SELECT AVG(rating) FROM {SCHEMA}.user_ratings WHERE rated_user_id = $1
+        ''', user_id)
+        
+        return {
+            "ratings": [dict(r) for r in ratings],
+            "average": float(avg_rating) if avg_rating else 0,
+            "count": len(ratings)
+        }
+
+# ==================== ANALYTICS ====================
+
+@app.post("/api/analytics/track")
+async def track_event(
+    listing_id: str,
+    event_type: str,
+    current_user: dict = Depends(get_current_user)
+):
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(f'''
+            INSERT INTO {SCHEMA}.listing_analytics (listing_id, event_type, user_id)
+            VALUES ($1, $2, $3)
+        ''', listing_id, event_type, current_user['id'])
+        
+        # Update clicks counter
+        if event_type == 'click':
+            await conn.execute(f'''
+                UPDATE {SCHEMA}.listings SET clicks = clicks + 1 WHERE id = $1
+            ''', listing_id)
+        
+        return {"message": "Event tracked"}
+
